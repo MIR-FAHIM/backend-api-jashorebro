@@ -13,6 +13,7 @@ use App\Models\ProductComment;
 use App\Models\User;
 use App\Models\UserPick;
 use App\Support\MediaUrl;
+use App\Support\ProductSummary;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -46,6 +47,8 @@ class CommunityFeedService
 
         $friendsOnly = filter_var($params['friends_only'] ?? false, FILTER_VALIDATE_BOOLEAN);
         $search = ! empty($params['q']) ? trim($params['q']) : null;
+        $contentType = in_array($params['content_type'] ?? null, ['recommendation', 'discussion', 'drop', 'catalog'], true) ? $params['content_type'] : null;
+        $includeShops = filter_var($params['include_shops'] ?? true, FILTER_VALIDATE_BOOLEAN);
         $page = max(1, (int) ($params['page'] ?? 1));
         $perPage = min(50, max(1, (int) ($params['per_page'] ?? 15)));
 
@@ -131,6 +134,7 @@ class CommunityFeedService
         }
 
         // Gather candidates across the 5 domains
+        $partialSources = [];
         $candidates = $this->collectCandidates(
             viewer: $viewer,
             tab: $tab,
@@ -141,7 +145,10 @@ class CommunityFeedService
             followedIds: $followedIds,
             mutedAuthorIds: $mutedAuthorIds,
             hiddenFeedItemIds: $hiddenFeedItemIds,
-            lessLikeItemIds: $lessLikeItemIds
+            lessLikeItemIds: $lessLikeItemIds,
+            includeShops: $includeShops,
+            contentType: $contentType,
+            partialSources: $partialSources
         );
 
         // Score candidates based on active tab and social affinity
@@ -176,6 +183,7 @@ class CommunityFeedService
                 'total' => $total,
                 'has_more' => $hasMore,
                 'ranking_version' => 'v1.0',
+                'partial_sources' => $partialSources,
             ],
         ];
     }
@@ -193,11 +201,52 @@ class CommunityFeedService
         array $followedIds,
         array $mutedAuthorIds,
         array $hiddenFeedItemIds,
-        array $lessLikeItemIds
+        array $lessLikeItemIds,
+        bool $includeShops,
+        ?string $contentType,
+        array &$partialSources
+    ): array {
+        $candidates = [];
+        foreach (['recommendation', 'discussion', 'drop', 'shop', 'catalog'] as $source) {
+            if (($source === 'shop' && ! $includeShops) || ($contentType && $source !== $contentType)) {
+                continue;
+            }
+            try {
+                $items = $this->collectSourceCandidates($viewer, $tab, $categorySlug, $search, $friendsOnly, $friendIds, $followedIds, $mutedAuthorIds, $hiddenFeedItemIds, $lessLikeItemIds, $source);
+                $candidates = array_merge($candidates, $items);
+            } catch (\Throwable $exception) {
+                $partialSources[] = $source;
+                try { report($exception); } catch (\Throwable) { /* Logging must not hide available sources. */ }
+            }
+        }
+        if (count($partialSources) === ($contentType ? 1 : ($includeShops ? 5 : 4))) {
+            throw new \RuntimeException('Community content is temporarily unavailable.');
+        }
+        // Catalog highlights supplement the authored content in the mixed feed.
+        if (! $contentType) {
+            $authoredProducts = array_filter(array_column(array_filter($candidates, fn ($candidate) => $candidate['type'] !== 'catalog'), 'product_id'));
+            $candidates = array_values(array_filter($candidates, fn ($candidate) => $candidate['type'] !== 'catalog' || ! in_array($candidate['product_id'], $authoredProducts, true)));
+        }
+        return $candidates;
+    }
+
+    protected function collectSourceCandidates(
+        ?User $viewer,
+        string $tab,
+        ?string $categorySlug,
+        ?string $search,
+        bool $friendsOnly,
+        array $friendIds,
+        array $followedIds,
+        array $mutedAuthorIds,
+        array $hiddenFeedItemIds,
+        array $lessLikeItemIds,
+        string $onlyType
     ): array {
         $candidates = [];
 
         // 1. RECOMMENDATIONS (UserPick)
+        if ($onlyType === 'recommendation') {
         $pickQuery = UserPick::with([
             'user.profile',
             'product.primaryImage',
@@ -205,9 +254,7 @@ class CommunityFeedService
             'product.seller',
             'product.activeVariants',
         ])
-            ->where('is_public', true)
-            ->whereHas('product', fn ($q) => $q->where('status', 'published')->where('is_active', true))
-            ->whereHas('user', fn ($q) => $q->where('status', 'active'));
+            ->publiclyVisible();
 
         if ($categorySlug) {
             $pickQuery->whereHas('product.category', fn ($q) => $q->where('slug', $categorySlug));
@@ -245,6 +292,8 @@ class CommunityFeedService
         }
 
         // 2. DISCUSSIONS (ProductComment)
+        }
+        if ($onlyType === 'discussion') {
         $commentQuery = ProductComment::with([
             'user.profile',
             'product.primaryImage',
@@ -253,7 +302,7 @@ class CommunityFeedService
         ])
             ->whereNull('parent_id')
             ->where('status', ProductComment::STATUS_PUBLISHED)
-            ->whereHas('product', fn ($q) => $q->where('status', 'published')->where('is_active', true))
+            ->whereHas('product', fn ($q) => $q->publiclyAvailable())
             ->whereHas('user', fn ($q) => $q->where('status', 'active'));
 
         if ($categorySlug) {
@@ -292,6 +341,8 @@ class CommunityFeedService
         }
 
         // 3. DROPS (GroupBuyCampaign)
+        }
+        if ($onlyType === 'drop') {
         $dropQuery = GroupBuyCampaign::with([
             'product.primaryImage',
             'product.category',
@@ -345,6 +396,8 @@ class CommunityFeedService
         }
 
         // 4. SHOPS (CommunityShop)
+        }
+        if ($onlyType === 'shop') {
         $shopQuery = CommunityShop::with([
             'user.profile',
             'activeListings.product.primaryImage',
@@ -390,15 +443,15 @@ class CommunityFeedService
         }
 
         // 5. CATALOG FINDS (Product) - only for public/discovery tabs, not following or friends-only
-        if (! $friendsOnly && $tab !== 'following') {
+        }
+        if ($onlyType === 'catalog' && ! $friendsOnly && $tab !== 'following') {
             $productQuery = Product::with([
                 'primaryImage',
                 'category',
                 'seller',
                 'activeVariants',
             ])
-                ->where('status', 'published')
-                ->where('is_active', true);
+                ->publiclyAvailable();
 
             if ($categorySlug) {
                 $productQuery->whereHas('category', fn ($q) => $q->where('slug', $categorySlug));
@@ -609,7 +662,7 @@ class CommunityFeedService
         if (! empty($productIds) && ! empty($friendIds)) {
             $picks = UserPick::with(['user.profile'])
                 ->whereIn('product_id', array_unique($productIds))
-                ->where('is_public', true)
+                ->publiclyVisible()
                 ->whereIn('user_id', $friendIds)
                 ->get()
                 ->groupBy('product_id');
@@ -661,6 +714,7 @@ class CommunityFeedService
         }
 
         $formatted = [];
+        $productFacts = [];
         foreach ($pageCandidates as $c) {
             $type = $c['type'];
             $model = $c['raw_model'];
@@ -722,6 +776,32 @@ class CommunityFeedService
                     );
                     break;
             }
+            $index = count($formatted) - 1;
+            $productModel = $type === 'catalog' ? $model : ($type === 'shop' ? null : $model->product);
+            if ($productModel && $index >= 0) {
+                $facts = $productFacts[$productModel->id] ??= ProductSummary::make($productModel);
+                $formatted[$index]['product'] = array_merge($formatted[$index]['product'] ?? [], $facts, [
+                    'category' => $facts['category']['name'],
+                    'category_details' => $facts['category'],
+                    'seller_name' => $facts['seller']['store_name'],
+                    'current_user' => ['has_picked' => isset($viewerSavedProducts[$productModel->id]), 'pick_id' => $viewerSavedProducts[$productModel->id] ?? null],
+                ]);
+                if ($type !== 'drop') {
+                    $formatted[$index]['commerce']['price'] = $facts['price_from'];
+                    $formatted[$index]['commerce']['original_price'] = ! $facts['has_variants'] && (float) $facts['compare_price'] > $facts['price_from'] ? (float) $facts['compare_price'] : null;
+                    $formatted[$index]['commerce']['in_stock'] = $facts['availability'] === 'not_tracked' ? null : $facts['availability'] === 'in_stock';
+                } elseif (isset($formatted[$index]['drop_details'])) {
+                    $formatted[$index]['drop_details']['product'] = $formatted[$index]['product'];
+                    $formatted[$index]['drop_details']['variant_name'] = $model->variant?->name;
+                }
+            }
+            if ($index >= 0) {
+                $formatted[$index]['allowed_actions'] = array_values(array_intersect($formatted[$index]['allowed_actions'] ?? [], ['view', 'save', 'share', 'hide', 'less_like_this', 'mute_author']));
+                if (isset($formatted[$index]['actor']['locality']) && $type !== 'catalog') {
+                    $actor = $type === 'drop' ? $model->organizer : $model->user;
+                    $formatted[$index]['actor']['locality'] = $actor?->profile?->locality;
+                }
+            }
         }
 
         return $formatted;
@@ -764,7 +844,7 @@ class CommunityFeedService
                 'is_following' => $isFollowing,
                 'is_verified' => false,
             ],
-            'caption' => $pick->caption ?? "Recommended by {$user->name}",
+            'caption' => $pick->caption,
             'content_excerpt' => $pick->caption,
             'product' => [
                 'id' => $product->id,
@@ -1111,13 +1191,13 @@ class CommunityFeedService
             'reason' => 'Catalog Spotlight in Jashore',
             'actor' => [
                 'id' => null,
-                'name' => $product->seller?->store_name ?? 'Local Verified Merchant',
-                'username' => 'merchant',
+                'name' => $product->seller?->store_name,
+                'username' => null,
                 'avatar_url' => null,
-                'locality' => $product->seller?->locality ?? 'Jashore',
+                'locality' => $product->seller?->upazila ?? $product->seller?->district,
                 'is_friend' => false,
                 'is_following' => false,
-                'is_verified' => true,
+                'is_verified' => false,
             ],
             'caption' => $product->description ? Str::limit($product->description, 140) : $product->title,
             'product' => [
