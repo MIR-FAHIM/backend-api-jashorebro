@@ -14,6 +14,7 @@ use App\Services\EarningsService;
 use App\Support\PickSummary;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class FriendController extends Controller
 {
@@ -22,6 +23,42 @@ class FriendController extends Controller
     ) {
         $this->earningsService = $earningsService ?? app(EarningsService::class);
     }
+    private function perPage(Request $request, int $default = 20): int
+    {
+        return max(1, min((int) $request->input('per_page', $default), 50));
+    }
+
+    private function pageMeta(\Illuminate\Contracts\Pagination\LengthAwarePaginator $page): array
+    {
+        return [
+            'current_page' => $page->currentPage(), 'last_page' => $page->lastPage(),
+            'per_page' => $page->perPage(), 'total' => $page->total(),
+        ];
+    }
+
+    private function relatedIds(User $user, array $statuses): array
+    {
+        return Friendship::whereIn('status', $statuses)
+            ->where(fn ($query) => $query->where('sender_id', $user->id)->orWhere('recipient_id', $user->id))
+            ->get(['sender_id', 'recipient_id'])
+            ->map(fn (Friendship $friendship) => $friendship->sender_id === $user->id ? $friendship->recipient_id : $friendship->sender_id)
+            ->unique()->values()->all();
+    }
+
+    private function person(User $user, User $viewer): array
+    {
+        $avatar = $user->avatar_url ?? $user->profile?->avatar_url;
+        $friendship = $viewer->friendshipWith($user);
+        return [
+            'id' => $user->id, 'name' => $user->name, 'username' => $user->username,
+            'avatar_url' => $avatar, 'avatar' => $avatar,
+            'locality' => $user->profile?->locality, 'bio' => $user->profile?->bio,
+            'mutual_friends_count' => $viewer->mutualFriendsCountWith($user),
+            'relationship_status' => $viewer->relationshipStatusWith($user),
+            'friendship_id' => $friendship?->id,
+        ];
+    }
+
     /**
      * List confirmed friends of the authenticated user.
      */
@@ -29,7 +66,8 @@ class FriendController extends Controller
     {
         /** @var User $currentUser */
         $currentUser = $request->user();
-        $query = $currentUser->friendsQuery()->with('profile');
+        $query = $currentUser->friendsQuery()->where('status', 'active')->with('profile');
+        $friendsCount = (clone $query)->count();
 
         if ($search = $request->string('q')->trim()->value()) {
             $query->where(function ($q) use ($search) {
@@ -38,7 +76,7 @@ class FriendController extends Controller
             });
         }
 
-        $friends = $query->paginate(20);
+        $friends = $query->orderBy('name')->orderBy('id')->paginate($this->perPage($request, 20));
 
         $data = $friends->getCollection()->map(function (User $friend) use ($currentUser) {
             $avatar = $friend->avatar_url ?? $friend->profile?->avatar_url;
@@ -49,19 +87,22 @@ class FriendController extends Controller
                 'username' => $friend->username,
                 'avatar_url' => $avatar,
                 'avatar' => $avatar,
-                'locality' => $friend->profile?->locality ?? 'Jashore',
+                'locality' => $friend->profile?->locality,
                 'bio' => $friend->profile?->bio,
                 'mutual_friends_count' => $currentUser->mutualFriendsCountWith($friend),
                 'relationship_status' => 'friends',
+                'friendship_id' => $currentUser->friendshipWith($friend)?->id,
             ];
         });
 
         return response()->json([
             'success' => true,
             'data' => $data,
+            'friends_count' => $friendsCount,
             'meta' => [
                 'current_page' => $friends->currentPage(),
                 'last_page' => $friends->lastPage(),
+                'per_page' => $friends->perPage(),
                 'total' => $friends->total(),
             ],
         ]);
@@ -75,58 +116,41 @@ class FriendController extends Controller
         /** @var User $currentUser */
         $currentUser = $request->user();
 
-        $incoming = Friendship::with(['sender.profile'])
-            ->where('recipient_id', $currentUser->id)
-            ->where('status', 'pending')
-            ->latest()
-            ->get()
-            ->map(function (Friendship $req) use ($currentUser) {
-                $senderAvatar = $req->sender->avatar_url ?? $req->sender->profile?->avatar_url;
-
-                return [
-                    'id' => $req->id,
-                    'created_at' => $req->created_at?->toIso8601String(),
-                    'user' => [
-                        'id' => $req->sender->id,
-                        'name' => $req->sender->name,
-                        'username' => $req->sender->username,
-                        'avatar_url' => $senderAvatar,
-                        'avatar' => $senderAvatar,
-                        'locality' => $req->sender->profile?->locality ?? 'Jashore',
-                        'mutual_friends_count' => $currentUser->mutualFriendsCountWith($req->sender),
-                    ],
-                ];
-            });
-
-        $outgoing = Friendship::with(['recipient.profile'])
-            ->where('sender_id', $currentUser->id)
-            ->where('status', 'pending')
-            ->latest()
-            ->get()
-            ->map(function (Friendship $req) use ($currentUser) {
-                $recipientAvatar = $req->recipient->avatar_url ?? $req->recipient->profile?->avatar_url;
-
-                return [
-                    'id' => $req->id,
-                    'created_at' => $req->created_at?->toIso8601String(),
-                    'user' => [
-                        'id' => $req->recipient->id,
-                        'name' => $req->recipient->name,
-                        'username' => $req->recipient->username,
-                        'avatar_url' => $recipientAvatar,
-                        'avatar' => $recipientAvatar,
-                        'locality' => $req->recipient->profile?->locality ?? 'Jashore',
-                        'mutual_friends_count' => $currentUser->mutualFriendsCountWith($req->recipient),
-                    ],
-                ];
-            });
+        $hiddenIds = array_unique(array_merge($currentUser->friendIds(), $this->relatedIds($currentUser, ['blocked'])));
+        $incomingQuery = Friendship::with('sender.profile')
+            ->where('recipient_id', $currentUser->id)->where('status', 'pending')
+            ->whereNotIn('sender_id', $hiddenIds)
+            ->whereHas('sender', fn ($query) => $query->where('status', 'active'))
+            ->latest('id');
+        $outgoingQuery = Friendship::with('recipient.profile')
+            ->where('sender_id', $currentUser->id)->where('status', 'pending')
+            ->whereNotIn('recipient_id', $hiddenIds)
+            ->whereHas('recipient', fn ($query) => $query->where('status', 'active'))
+            ->latest('id');
+        $incomingCount = (clone $incomingQuery)->count();
+        $outgoingCount = (clone $outgoingQuery)->count();
+        $paginated = $request->hasAny(['incoming_page', 'outgoing_page', 'per_page']);
+        $perPage = $this->perPage($request);
+        $incomingPage = $paginated ? $incomingQuery->paginate($perPage, ['*'], 'incoming_page', max(1, (int) $request->input('incoming_page', 1))) : null;
+        $outgoingPage = $paginated ? $outgoingQuery->paginate($perPage, ['*'], 'outgoing_page', max(1, (int) $request->input('outgoing_page', 1))) : null;
+        $incoming = ($incomingPage?->getCollection() ?? $incomingQuery->get())->map(fn (Friendship $item) => [
+            'id' => $item->id, 'created_at' => $item->created_at?->toIso8601String(),
+            'user' => $this->person($item->sender, $currentUser),
+        ])->values();
+        $outgoing = ($outgoingPage?->getCollection() ?? $outgoingQuery->get())->map(fn (Friendship $item) => [
+            'id' => $item->id, 'created_at' => $item->created_at?->toIso8601String(),
+            'user' => $this->person($item->recipient, $currentUser),
+        ])->values();
 
         return response()->json([
             'success' => true,
             'data' => [
                 'incoming' => $incoming,
                 'outgoing' => $outgoing,
-                'incoming_count' => $incoming->count(),
+                'incoming_count' => $incomingCount,
+                'outgoing_count' => $outgoingCount,
+                'incoming_meta' => $incomingPage ? $this->pageMeta($incomingPage) : ['current_page' => 1, 'last_page' => 1, 'per_page' => max(1, $incomingCount), 'total' => $incomingCount],
+                'outgoing_meta' => $outgoingPage ? $this->pageMeta($outgoingPage) : ['current_page' => 1, 'last_page' => 1, 'per_page' => max(1, $outgoingCount), 'total' => $outgoingCount],
             ],
         ]);
     }
@@ -156,7 +180,7 @@ class FriendController extends Controller
             ? User::find($validated['recipient_id'])
             : User::where('username', $validated['username'])->first();
 
-        if (! $recipient) {
+        if (! $recipient || $recipient->status !== 'active') {
             return response()->json(['success' => false, 'message' => 'User not found.'], 404);
         }
 
@@ -167,55 +191,33 @@ class FriendController extends Controller
             ], 422);
         }
 
-        // Check existing friendship
-        $existing = $currentUser->friendshipWith($recipient);
-
-        if ($existing) {
-            if ($existing->status === 'accepted') {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'You are already friends with this user.',
-                    'relationship_status' => 'friends',
-                ], 400);
+        return DB::transaction(function () use ($currentUser, $recipient) {
+            // Lock the same ordered user pair for simultaneous reciprocal sends.
+            // The existing directional unique key alone cannot prevent A→B and B→A.
+            $people = User::whereIn('id', [$currentUser->id, $recipient->id])->orderBy('id')->lockForUpdate()->get();
+            if ($people->count() !== 2 || $people->contains(fn (User $person) => $person->status !== 'active')) {
+                return response()->json(['success' => false, 'message' => 'User not found.'], 404);
             }
-
-            if ($existing->status === 'pending') {
-                if ($existing->sender_id === $currentUser->id) {
-                    return response()->json([
-                        'success' => false,
-                        'message' => 'Friend request is already pending.',
-                        'relationship_status' => 'pending_sent',
-                    ], 400);
-                } else {
-                    // Recipient had already sent a request -> auto-accept
-                    $existing->update(['status' => 'accepted', 'acted_at' => now()]);
-
-                    return response()->json([
-                        'success' => true,
-                        'message' => 'Accepted mutual friend request!',
-                        'relationship_status' => 'friends',
-                        'friendship_id' => $existing->id,
-                    ]);
-                }
-            }
-
-            if ($existing->status === 'blocked') {
+            $relationships = Friendship::where(fn ($query) => $query->where('sender_id', $currentUser->id)->where('recipient_id', $recipient->id))
+                ->orWhere(fn ($query) => $query->where('sender_id', $recipient->id)->where('recipient_id', $currentUser->id))
+                ->lockForUpdate()->get();
+            if ($relationships->contains('status', 'blocked')) {
                 return response()->json(['success' => false, 'message' => 'Action unavailable.'], 403);
             }
-        }
-
-        $friendship = Friendship::create([
-            'sender_id' => $currentUser->id,
-            'recipient_id' => $recipient->id,
-            'status' => 'pending',
-        ]);
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Friend request sent successfully.',
-            'relationship_status' => 'pending_sent',
-            'friendship_id' => $friendship->id,
-        ], 201);
+            if ($existing = $relationships->firstWhere('status', 'accepted')) {
+                return response()->json(['success' => true, 'message' => 'You are already friends.', 'relationship_status' => 'friends', 'friendship_id' => $existing->id, 'target_user_id' => $recipient->id]);
+            }
+            if ($existing = $relationships->firstWhere('status', 'pending')) {
+                if ($existing->sender_id !== $currentUser->id) {
+                    $existing->update(['status' => 'accepted', 'acted_at' => now()]);
+                    return response()->json(['success' => true, 'message' => 'Accepted mutual friend request.', 'relationship_status' => 'friends', 'friendship_id' => $existing->id, 'target_user_id' => $recipient->id]);
+                }
+                return response()->json(['success' => true, 'message' => 'Friend request is already pending.', 'relationship_status' => 'pending_sent', 'friendship_id' => $existing->id, 'target_user_id' => $recipient->id]);
+            }
+            $friendship = $relationships->firstWhere('sender_id', $currentUser->id) ?? $relationships->first() ?? new Friendship();
+            $friendship->fill(['sender_id' => $currentUser->id, 'recipient_id' => $recipient->id, 'status' => 'pending', 'acted_at' => null])->save();
+            return response()->json(['success' => true, 'message' => 'Friend request sent successfully.', 'relationship_status' => 'pending_sent', 'friendship_id' => $friendship->id, 'target_user_id' => $recipient->id], 201);
+        });
     }
 
     /**
@@ -229,6 +231,8 @@ class FriendController extends Controller
         $friendship = Friendship::where('id', $id)
             ->where('recipient_id', $currentUser->id)
             ->where('status', 'pending')
+            ->whereNotIn('sender_id', $this->relatedIds($currentUser, ['blocked']))
+            ->whereHas('sender', fn ($query) => $query->where('status', 'active'))
             ->first();
 
         if (! $friendship) {
@@ -238,16 +242,18 @@ class FriendController extends Controller
             ], 404);
         }
 
-        $friendship->update([
+        $changed = Friendship::where('id', $friendship->id)->where('recipient_id', $currentUser->id)->where('status', 'pending')->update([
             'status' => 'accepted',
             'acted_at' => now(),
         ]);
+        if (! $changed) return response()->json(['success' => false, 'message' => 'This request was already processed.'], 409);
 
         return response()->json([
             'success' => true,
             'message' => 'Friend request accepted!',
             'relationship_status' => 'friends',
             'friendship_id' => $friendship->id,
+            'target_user_id' => $friendship->sender_id,
         ]);
     }
 
@@ -271,12 +277,14 @@ class FriendController extends Controller
             ], 404);
         }
 
-        $friendship->delete();
+        $deleted = Friendship::where('id', $friendship->id)->where('recipient_id', $currentUser->id)->where('status', 'pending')->delete();
+        if (! $deleted) return response()->json(['success' => false, 'message' => 'This request was already processed.'], 409);
 
         return response()->json([
             'success' => true,
             'message' => 'Friend request declined.',
             'relationship_status' => 'none',
+            'target_user_id' => $friendship->sender_id,
         ]);
     }
 
@@ -300,12 +308,14 @@ class FriendController extends Controller
             ], 404);
         }
 
-        $friendship->delete();
+        $deleted = Friendship::where('id', $friendship->id)->where('sender_id', $currentUser->id)->where('status', 'pending')->delete();
+        if (! $deleted) return response()->json(['success' => false, 'message' => 'This request was already processed.'], 409);
 
         return response()->json([
             'success' => true,
             'message' => 'Friend request cancelled.',
             'relationship_status' => 'none',
+            'target_user_id' => $friendship->recipient_id,
         ]);
     }
 
@@ -326,12 +336,16 @@ class FriendController extends Controller
             ], 404);
         }
 
-        $friendship->delete();
+        Friendship::where('status', 'accepted')
+            ->where(fn ($query) => $query->where(fn ($pair) => $pair->where('sender_id', $currentUser->id)->where('recipient_id', $userId))
+                ->orWhere(fn ($pair) => $pair->where('sender_id', $userId)->where('recipient_id', $currentUser->id)))
+            ->delete();
 
         return response()->json([
             'success' => true,
             'message' => 'Removed from friends.',
             'relationship_status' => 'none',
+            'target_user_id' => $userId,
         ]);
     }
 
@@ -344,45 +358,31 @@ class FriendController extends Controller
         $currentUser = $request->user();
         $query = $request->string('q')->trim()->value();
 
-        if (! $query || strlen($query) < 2) {
+        if (! $query || mb_strlen($query) < 2) {
             return response()->json([
                 'success' => true,
                 'data' => [],
+                'meta' => ['current_page' => 1, 'last_page' => 1, 'per_page' => $this->perPage($request), 'total' => 0],
                 'message' => 'Query must be at least 2 characters.',
             ]);
         }
 
-        $users = User::with('profile')
+        $page = User::with('profile')
             ->where('id', '!=', $currentUser->id)
             ->where('status', 'active')
+            ->whereNotIn('id', $this->relatedIds($currentUser, ['blocked']))
             ->where(function ($q) use ($query) {
                 $q->where('name', 'like', "%{$query}%")
                     ->orWhere('username', 'like', "%{$query}%")
                     ->orWhere('phone', 'like', "%{$query}%");
             })
-            ->limit(20)
-            ->get()
-            ->map(function (User $user) use ($currentUser) {
-                $friendship = $currentUser->friendshipWith($user);
-                $avatar = $user->avatar_url ?? $user->profile?->avatar_url;
-
-                return [
-                    'id' => $user->id,
-                    'name' => $user->name,
-                    'username' => $user->username,
-                    'avatar_url' => $avatar,
-                    'avatar' => $avatar,
-                    'locality' => $user->profile?->locality ?? 'Jashore',
-                    'bio' => $user->profile?->bio,
-                    'mutual_friends_count' => $currentUser->mutualFriendsCountWith($user),
-                    'relationship_status' => $currentUser->relationshipStatusWith($user),
-                    'friendship_id' => $friendship?->id,
-                ];
-            });
+            ->orderBy('name')->orderBy('id')
+            ->paginate($this->perPage($request));
 
         return response()->json([
             'success' => true,
-            'data' => $users,
+            'data' => $page->getCollection()->map(fn (User $user) => $this->person($user, $currentUser))->values(),
+            'meta' => $this->pageMeta($page),
         ]);
     }
 
@@ -393,69 +393,20 @@ class FriendController extends Controller
     {
         /** @var User $currentUser */
         $currentUser = $request->user();
-        $existingFriendIds = $currentUser->friendIds();
-        $myLocality = $currentUser->profile?->locality ?? 'Jashore';
-
-        // Exclude self and existing friends
-        $excludedIds = array_merge([$currentUser->id], $existingFriendIds);
-
-        // Also exclude pending relationships
-        $pendingIds = Friendship::where('sender_id', $currentUser->id)
-            ->orWhere('recipient_id', $currentUser->id)
-            ->pluck('sender_id')
-            ->merge(
-                Friendship::where('sender_id', $currentUser->id)
-                    ->orWhere('recipient_id', $currentUser->id)
-                    ->pluck('recipient_id')
-            )
-            ->unique()
-            ->all();
-
-        $excludedIds = array_unique(array_merge($excludedIds, $pendingIds));
+        $excludedIds = array_merge([$currentUser->id], $this->relatedIds($currentUser, ['pending', 'accepted', 'blocked']));
 
         $suggestionsQuery = User::with('profile')
             ->whereNotIn('id', $excludedIds)
             ->where('status', 'active');
 
-        // Filter only users with role_id = 6 (via UserRole / roles relation, or direct column)
-        $suggestionsQuery->where(function ($q) {
-            $matched = false;
-            if (\Illuminate\Support\Facades\Schema::hasColumn('users', 'role_id')) {
-                $q->where('users.role_id', 6);
-                $matched = true;
-            }
-
-            if (\Illuminate\Support\Facades\Schema::hasTable('user_roles')) {
-                if ($matched) {
-                    $q->orWhereHas('userRoles', fn ($rq) => $rq->where('role_id', 6));
-                } else {
-                    $q->whereHas('userRoles', fn ($rq) => $rq->where('role_id', 6));
-                }
-            }
-        });
-
-        $suggestions = $suggestionsQuery->limit(15)
-            ->get()
-            ->map(function (User $user) use ($currentUser) {
-                $avatar = $user->avatar_url ?? $user->profile?->avatar_url;
-
-                return [
-                    'id' => $user->id,
-                    'name' => $user->name,
-                    'username' => $user->username,
-                    'avatar_url' => $avatar,
-                    'avatar' => $avatar,
-                    'locality' => $user->profile?->locality ?? 'Jashore',
-                    'bio' => $user->profile?->bio,
-                    'mutual_friends_count' => $currentUser->mutualFriendsCountWith($user),
-                    'relationship_status' => 'none',
-                    'friendship_id' => null,
-                ];
-            });
+        // Public customer accounts have no staff role by default. Numeric role IDs
+        // are installation-specific and must not hide newly registered people.
+        $page = $suggestionsQuery->orderBy('name')->orderBy('id')->paginate($this->perPage($request, 15));
 
         return response()->json([
             'success' => true,
-            'data' => $suggestions,
+            'data' => $page->getCollection()->map(fn (User $user) => $this->person($user, $currentUser))->values(),
+            'meta' => $this->pageMeta($page),
         ]);
     }
 

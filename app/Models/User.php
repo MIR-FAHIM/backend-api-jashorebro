@@ -364,7 +364,15 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
             ->pluck('sender_id')
             ->all();
 
-        return array_values(array_unique(array_merge($sent, $received)));
+        $candidateIds = array_values(array_unique(array_merge($sent, $received)));
+        if ($candidateIds === []) return [];
+        $blockedIds = Friendship::where('status', 'blocked')
+            ->where(fn ($query) => $query->where('sender_id', $this->id)->orWhere('recipient_id', $this->id))
+            ->get(['sender_id', 'recipient_id'])
+            ->map(fn (Friendship $item) => $item->sender_id === $this->id ? $item->recipient_id : $item->sender_id)
+            ->all();
+        return static::query()->whereIn('id', $candidateIds)->whereNotIn('id', $blockedIds)
+            ->where('status', 'active')->pluck('id')->all();
     }
 
     /**
@@ -388,7 +396,8 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
             $query->where('sender_id', $this->id)->where('recipient_id', $targetId);
         })->orWhere(function ($query) use ($targetId) {
             $query->where('sender_id', $targetId)->where('recipient_id', $this->id);
-        })->first();
+        })->orderByRaw("CASE status WHEN 'blocked' THEN 0 WHEN 'accepted' THEN 1 WHEN 'pending' THEN 2 ELSE 3 END")
+            ->orderByDesc('id')->first();
     }
 
     /**
