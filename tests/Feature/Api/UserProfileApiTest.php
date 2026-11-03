@@ -130,7 +130,7 @@ test('authenticated user can update profile details with name, bio, locality, an
         'name' => 'Updated Jashore Bro',
         'bio' => 'Exploring authentic artisans and goods in Jashore.',
         'locality' => 'Jashore Sadar',
-        'website_url' => 'https://jashorebro.com',
+        'website_url' => 'https://addabuy.com',
     ]);
 
     $response->assertStatus(200)
@@ -143,7 +143,7 @@ test('authenticated user can update profile details with name, bio, locality, an
                     'profile' => [
                         'bio' => 'Exploring authentic artisans and goods in Jashore.',
                         'locality' => 'Jashore Sadar',
-                        'website_url' => 'https://jashorebro.com',
+                        'website_url' => 'https://addabuy.com',
                     ],
                 ],
             ],

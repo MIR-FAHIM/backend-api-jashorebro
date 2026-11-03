@@ -19,7 +19,7 @@ class MediaUrlResolutionTest extends TestCase
     public function test_media_url_resolves_localhost_to_live_base_url(): void
     {
         $input = 'http://localhost/storage/products/4/7YXsxjfORt22ZfupehSjRwqlI6rClpSSW6LvLpc8.png';
-        $expected = 'https://backend.jashorebro.com/storage/products/4/7YXsxjfORt22ZfupehSjRwqlI6rClpSSW6LvLpc8.png';
+        $expected = 'https://backend.addabuy.com/storage/products/4/7YXsxjfORt22ZfupehSjRwqlI6rClpSSW6LvLpc8.png';
 
         $this->assertSame($expected, MediaUrl::resolve($input));
     }
@@ -27,7 +27,7 @@ class MediaUrlResolutionTest extends TestCase
     public function test_media_url_resolves_localhost_with_port(): void
     {
         $input = 'http://localhost:8000/storage/products/4/test.png';
-        $expected = 'https://backend.jashorebro.com/storage/products/4/test.png';
+        $expected = 'https://backend.addabuy.com/storage/products/4/test.png';
 
         $this->assertSame($expected, MediaUrl::resolve($input));
     }
@@ -35,12 +35,12 @@ class MediaUrlResolutionTest extends TestCase
     public function test_media_url_resolves_relative_paths(): void
     {
         $this->assertSame(
-            'https://backend.jashorebro.com/storage/products/4/test.png',
+            'https://backend.addabuy.com/storage/products/4/test.png',
             MediaUrl::resolve('/storage/products/4/test.png')
         );
 
         $this->assertSame(
-            'https://backend.jashorebro.com/storage/products/4/test.png',
+            'https://backend.addabuy.com/storage/products/4/test.png',
             MediaUrl::resolve(null, 'products/4/test.png')
         );
     }
@@ -57,21 +57,21 @@ class MediaUrlResolutionTest extends TestCase
         ]);
 
         $this->assertSame(
-            'https://backend.jashorebro.com/storage/products/4/7YXsxjfORt22ZfupehSjRwqlI6rClpSSW6LvLpc8.png',
+            'https://backend.addabuy.com/storage/products/4/7YXsxjfORt22ZfupehSjRwqlI6rClpSSW6LvLpc8.png',
             $image->image_url
         );
         $this->assertSame(
-            'https://backend.jashorebro.com/storage/products/4/7YXsxjfORt22ZfupehSjRwqlI6rClpSSW6LvLpc8.png',
+            'https://backend.addabuy.com/storage/products/4/7YXsxjfORt22ZfupehSjRwqlI6rClpSSW6LvLpc8.png',
             $image->thumbnail_url
         );
 
         $array = $image->toArray();
         $this->assertSame(
-            'https://backend.jashorebro.com/storage/products/4/7YXsxjfORt22ZfupehSjRwqlI6rClpSSW6LvLpc8.png',
+            'https://backend.addabuy.com/storage/products/4/7YXsxjfORt22ZfupehSjRwqlI6rClpSSW6LvLpc8.png',
             $array['image_url']
         );
         $this->assertSame(
-            'https://backend.jashorebro.com/storage/products/4/7YXsxjfORt22ZfupehSjRwqlI6rClpSSW6LvLpc8.png',
+            'https://backend.addabuy.com/storage/products/4/7YXsxjfORt22ZfupehSjRwqlI6rClpSSW6LvLpc8.png',
             $array['thumbnail_url']
         );
     }
@@ -87,7 +87,7 @@ class MediaUrlResolutionTest extends TestCase
         ]);
 
         $this->assertSame(
-            'https://backend.jashorebro.com/storage/categories/appliances.png',
+            'https://backend.addabuy.com/storage/categories/appliances.png',
             $category->image_url
         );
 
@@ -101,7 +101,7 @@ class MediaUrlResolutionTest extends TestCase
             'status' => 'active',
         ]);
 
-        $this->assertSame('https://backend.jashorebro.com/storage/shops/logo.png', $shop->logo_url);
-        $this->assertSame('https://backend.jashorebro.com/storage/shops/banner.png', $shop->banner_url);
+        $this->assertSame('https://backend.addabuy.com/storage/shops/logo.png', $shop->logo_url);
+        $this->assertSame('https://backend.addabuy.com/storage/shops/banner.png', $shop->banner_url);
     }
 }

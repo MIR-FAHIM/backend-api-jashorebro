@@ -475,7 +475,7 @@ class CommunityShopController extends Controller
                         'username' => $shop->user->username,
                     ],
                     'follower_count' => $followerCount,
-                    'fulfillment_guarantee' => 'Fulfilled, packed, and delivered directly across Jashore by JashoreBro Platform.',
+                    'fulfillment_guarantee' => 'Fulfilled, packed, and delivered directly across Jashore by AddaBuy Platform.',
                 ],
                 'listings' => $items,
             ],

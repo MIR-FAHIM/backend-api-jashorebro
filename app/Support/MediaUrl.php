@@ -4,7 +4,7 @@ namespace App\Support;
 
 class MediaUrl
 {
-    public const LIVE_BASE_URL = 'https://backend.jashorebro.com';
+    public const LIVE_BASE_URL = 'https://backend.addabuy.com';
 
     /**
      * Determine the canonical base URL for media assets.

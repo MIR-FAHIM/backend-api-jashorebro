@@ -35,7 +35,7 @@ class PosApiTest extends TestCase
 
         $this->adminUser = User::factory()->create([
             'name' => 'Admin Operator',
-            'email' => 'admin@jashorebro.com',
+            'email' => 'admin@addabuy.com',
             'phone' => '01700000001',
         ]);
         $this->adminUser->roles()->attach($adminRole);
@@ -48,8 +48,8 @@ class PosApiTest extends TestCase
 
         $this->seller = Seller::create([
             'user_id' => $this->adminUser->id,
-            'store_name' => 'JashoreBro Official Store',
-            'slug' => 'jashorebro-official',
+            'store_name' => 'AddaBuy Official Store',
+            'slug' => 'addabuy-official',
             'contact_phone' => '01700000001',
             'status' => 'active',
         ]);

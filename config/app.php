@@ -52,7 +52,7 @@ return [
     |
     */
 
-    'url' => env('APP_URL', 'https://backend.jashorebro.com'),
+    'url' => env('APP_URL', 'https://backend.addabuy.com'),
 
     /*
     |--------------------------------------------------------------------------

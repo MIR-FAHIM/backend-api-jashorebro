@@ -41,8 +41,8 @@ class CatalogSeeder extends Seeder
         $adminUser = User::firstOrCreate(
             ['phone' => '+8801700000000'],
             [
-                'name' => 'JashoreBro Lead Admin',
-                'username' => 'admin_jb',
+                'name' => 'AddaBuy Lead Admin',
+                'username' => 'admin_addabuy',
                 'password' => bcrypt('admin123456'),
                 'status' => 'active',
                 'phone_verified_at' => now(),
@@ -60,11 +60,11 @@ class CatalogSeeder extends Seeder
 
         // Platform-owned Marketplace Seller
         $platformSeller = Seller::firstOrCreate(
-            ['slug' => 'jashorebro-direct'],
+            ['slug' => 'addabuy-direct'],
             [
                 'user_id' => $adminUser->id,
-                'store_name' => 'JashoreBro Direct',
-                'tagline' => 'Official JashoreBro Marketplace Fulfillment',
+                'store_name' => 'AddaBuy Direct',
+                'tagline' => 'Official AddaBuy Marketplace Fulfillment',
                 'description' => 'Direct from the central warehouse at Doratana, Jashore. Authentic local goods with guaranteed purity and prompt regional dispatch.',
                 'contact_phone' => '+8801700000000',
                 'district' => 'Jashore',
@@ -258,12 +258,12 @@ class CatalogSeeder extends Seeder
             [
                 'seller_id' => $platformSeller->id,
                 'category_id' => $catLifestyle->id,
-                'title' => 'JashoreBro Heavyweight 380GSM Fleece Hoodie',
-                'slug' => 'jashorebro-heavyweight-380gsm-fleece-hoodie',
+                'title' => 'AddaBuy Heavyweight 380GSM Fleece Hoodie',
+                'slug' => 'addabuy-heavyweight-380gsm-fleece-hoodie',
                 'short_description' => 'Custom woven heavyweight French terry cotton hoodie with embroidered chest insignia.',
                 'description' => 'Tailored for winter gatherings across Jashore. Double-lined hood, kangaroo pocket with concealed key stash, and pre-shrunk premium finish.',
-                'brand' => 'JashoreBro Originals',
-                'sku' => 'JB-HOOD-380',
+                'brand' => 'AddaBuy Originals',
+                'sku' => 'AB-HOOD-380',
                 'barcode' => '894000100201',
                 'status' => 'published',
                 'visibility' => 'public',
@@ -290,7 +290,7 @@ class CatalogSeeder extends Seeder
                 'cancellation_cutoff_hours' => 24,
                 'weight_kg' => 0.85,
                 'dimensions' => ['length' => 35, 'width' => 28, 'height' => 6, 'unit' => 'cm'],
-                'tags' => ['streetwear', 'hoodie', 'jashorebro', 'winter'],
+                'tags' => ['streetwear', 'hoodie', 'addabuy', 'winter'],
                 'image' => 'https://images.unsplash.com/photo-1556905055-8f358a7a47b2?w=800&auto=format&fit=crop&q=80',
                 'variants' => [
                     ['name' => 'Charcoal Black - Medium', 'sku' => 'JB-HOOD-BLK-M', 'price_override' => 1650.00, 'stock' => 30, 'item_ids' => [$itemBlack->id, $itemM->id]],

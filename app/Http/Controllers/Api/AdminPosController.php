@@ -346,7 +346,7 @@ class AdminPosController extends Controller
             $shippingPhone = $validated['shipping_phone'] ?? $customer->phone ?? '01700000000';
             $shippingDistrict = $validated['shipping_district'] ?? 'Jashore';
             $shippingUpazila = $validated['shipping_upazila'] ?? 'Jashore Sadar';
-            $shippingAddress = $validated['shipping_address'] ?? 'Counter Pickup (JashoreBro Store)';
+            $shippingAddress = $validated['shipping_address'] ?? 'Counter Pickup (AddaBuy Store)';
         }
 
         $order = DB::transaction(function () use ($validated, $customer, $admin, $idempotencyKey, $shippingName, $shippingPhone, $shippingDistrict, $shippingUpazila, $shippingAddress) {

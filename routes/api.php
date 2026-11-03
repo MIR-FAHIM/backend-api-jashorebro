@@ -33,7 +33,7 @@ use Illuminate\Support\Facades\Route;
 
 /*
 |--------------------------------------------------------------------------
-| JashoreBro Activity-Based API Routes
+| AddaBuy Activity-Based API Routes
 |--------------------------------------------------------------------------
 | Standardized format:
 |   /api/{module}/{action}

@@ -92,7 +92,7 @@ class AuthController extends Controller
 
         // Automatically initialize default public profile
         $user->profile()->create([
-            'bio' => 'New curator on JashoreBro 🔥',
+            'bio' => 'New curator on AddaBuy 🔥',
             'locality' => 'Jashore',
         ]);
 
@@ -114,7 +114,7 @@ class AuthController extends Controller
         app(NotificationService::class)->sendToUser(
             user: $user,
             event: 'auth.customer_welcome',
-            title: 'Welcome to JashoreBro! 🎉',
+            title: 'Welcome to AddaBuy! 🎉',
             message: 'Your account is ready. Explore curated products and join volume drops across Jashore.',
             subject: $user,
             actionUrl: '/profile',
@@ -126,7 +126,7 @@ class AuthController extends Controller
         app(NotificationService::class)->sendToAdmins(
             event: 'auth.new_customer_registered',
             title: 'New Customer Registered',
-            message: "{$user->name} (@{$user->username}) has registered on JashoreBro.",
+            message: "{$user->name} (@{$user->username}) has registered on AddaBuy.",
             subject: $user,
             actionUrl: '/admin/users',
             dedupKey: "reg_admin_alert_user_{$user->id}"
@@ -134,7 +134,7 @@ class AuthController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Registration successful! Welcome to JashoreBro.',
+            'message' => 'Registration successful! Welcome to AddaBuy.',
             'data' => [
                 'user' => $user->load('profile', 'roles'),
                 'token' => $token,

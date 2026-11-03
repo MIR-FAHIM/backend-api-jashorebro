@@ -1,4 +1,4 @@
-# JashoreBro Catalog, Variant & Group-Buy API Contract
+# AddaBuy Catalog, Variant & Group-Buy API Contract
 
 **Version:** 1.0.0  
 **Base URL:** `/api`  

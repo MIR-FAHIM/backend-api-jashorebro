@@ -21,7 +21,7 @@ class AdminProductService
      */
     public function getOrCreatePlatformSeller(?int $userId = null): Seller
     {
-        $platformSeller = Seller::where('slug', 'jashorebro-direct')->first();
+        $platformSeller = Seller::whereIn('slug', ['addabuy-direct', 'jashorebro-direct'])->first();
 
         if ($platformSeller) {
             return $platformSeller;
@@ -34,9 +34,9 @@ class AdminProductService
 
         return Seller::create([
             'user_id' => $adminUser->id,
-            'store_name' => 'JashoreBro Direct',
-            'slug' => 'jashorebro-direct',
-            'tagline' => 'Official JashoreBro Marketplace Fulfillment',
+            'store_name' => 'AddaBuy Direct',
+            'slug' => 'addabuy-direct',
+            'tagline' => 'Official AddaBuy Marketplace Fulfillment',
             'description' => 'Curated platform-managed authentic goods fulfilled directly from the Jashore regional warehouse.',
             'contact_phone' => $adminUser->phone ?? '+8801700000000',
             'district' => 'Jashore',
