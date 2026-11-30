@@ -22,7 +22,7 @@ class AdminOverviewApiTest extends TestCase
 
         // Empty platform: everything must be a real zero.
         $this->getJson('/api/admin/overview/get-overview')->assertOk()
-            ->assertJsonPath('data.counts.total_users', 1)
+            ->assertJsonPath('data.counts.total_users', 0) // the admin has no "user" role
             ->assertJsonPath('data.counts.active_drops', 0)
             ->assertJsonPath('data.counts.estimated_gmv', 0)
             ->assertJsonPath('data.counts.pending_rewards', 0)

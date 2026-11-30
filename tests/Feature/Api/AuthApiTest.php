@@ -28,6 +28,25 @@ test('a user can register with mobile number and receive token', function () {
     $this->assertDatabaseHas('user_profiles', [
         'user_id' => $response->json('data.user.id'),
     ]);
+
+    // Every self-registered account gets the customer "user" role (matched by name).
+    $user = User::find($response->json('data.user.id'));
+    expect($user->roles->pluck('name')->all())->toBe(['user'])
+        ->and($user->isStaff())->toBeFalse()
+        ->and($user->isAdmin())->toBeFalse();
+    expect($response->json('data.user.roles.0.name'))->toBe('user');
+});
+
+test('registration reuses the existing user role instead of creating another', function () {
+    // The backfill migration already creates the role; registration must reuse it.
+    $existing = \App\Models\Role::firstOrCreate(['name' => 'user'], ['display_name' => 'User']);
+
+    $this->postJson('/api/auth/register', ['name' => 'A', 'username' => 'user_a', 'phone' => '01712345671', 'password' => 'secret123'])->assertCreated();
+    $this->postJson('/api/auth/register', ['name' => 'B', 'username' => 'user_b', 'phone' => '01712345672', 'password' => 'secret123'])->assertCreated();
+
+    expect(\App\Models\Role::where('name', 'user')->count())->toBe(1);
+    $this->assertDatabaseCount('user_roles', 2);
+    $this->assertDatabaseHas('user_roles', ['role_id' => $existing->id]);
 });
 
 test('a user can login with mobile number and password', function () {

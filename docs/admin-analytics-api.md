@@ -4,6 +4,7 @@ Read-only endpoints for the admin dashboard. All require `Authorization: Bearer 
 
 - **Timezone:** every day, week and month boundary is calculated in **Asia/Dhaka**. Timestamps are stored in UTC, so a signup at 01:00 Dhaka time counts as that Dhaka day.
 - **Week:** Saturday → Friday (Bangladesh business week).
+- **Who counts as a registration:** accounts with the `user` role in `user_roles`. `/api/auth/register` gives every new account that role (looked up by name, so the role's id doesn't matter). Admin or staff accounts without the `user` role aren't counted. Migration `2026_12_01_000001_assign_user_role_to_existing_accounts` gives the role to older accounts that had no role at all.
 - Code: `app/Services/AdminAnalyticsService.php`, `app/Http/Controllers/Api/AdminAnalyticsController.php`. Tests: `tests/Feature/Api/AdminAnalyticsApiTest.php`.
 
 ---
@@ -14,8 +15,8 @@ Read-only endpoints for the admin dashboard. All require `Authorization: Bearer 
 
 | Field | Meaning |
 |---|---|
-| `counts.total` | All accounts ever registered, including deleted ones |
-| `counts.active_accounts` | Accounts that are not deleted (matches the overview's `total_users`) |
+| `counts.total` | All customer accounts ever registered (role `user`), including deleted ones |
+| `counts.active_accounts` | Customer accounts that are not deleted (matches the overview's `total_users`) |
 | `counts.today` | From 00:00 today (Dhaka) until now |
 | `counts.last_3_days` | Today plus the 2 days before it |
 | `counts.this_week` | From Saturday 00:00 until now |

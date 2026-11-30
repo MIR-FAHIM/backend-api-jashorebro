@@ -51,9 +51,13 @@ class AdminAnalyticsApiTest extends TestCase
         return CarbonImmutable::parse($local, 'Asia/Dhaka')->utc();
     }
 
+    /** A registered customer: has the "user" role, like accounts from /api/auth/register. */
     private function userAt(string $local): User
     {
-        return User::factory()->create(['created_at' => $this->dhaka($local)]);
+        $user = User::factory()->create(['created_at' => $this->dhaka($local)]);
+        $user->assignUserRole();
+
+        return $user;
     }
 
     private function orderAt(string $local, float $total, string $status = 'pending', string $channel = 'web'): Order
@@ -86,17 +90,19 @@ class AdminAnalyticsApiTest extends TestCase
         $this->userAt('2026-11-27 23:30');   // this month only (Friday, last week)
         $this->userAt('2026-10-15 12:00')->delete(); // previous month, soft-deleted
         $this->userAt('2026-05-10 12:00');
+        // Not counted: an account without the "user" role (like the admin from setUp).
+        User::factory()->create(['created_at' => $this->dhaka('2026-11-30 02:00')]);
 
         Sanctum::actingAs($this->admin);
         $response = $this->getJson('/api/admin/analytics/get-registration-stats')->assertOk();
 
         $response->assertJsonPath('data.timezone', 'Asia/Dhaka')
-            ->assertJsonPath('data.counts.total', 7)          // includes soft-deleted
-            ->assertJsonPath('data.counts.active_accounts', 6)
-            ->assertJsonPath('data.counts.today', 2)          // admin + 01:00 signup
-            ->assertJsonPath('data.counts.last_3_days', 4)
-            ->assertJsonPath('data.counts.this_week', 4)
-            ->assertJsonPath('data.counts.this_month', 5)
+            ->assertJsonPath('data.counts.total', 6)          // user-role accounts, incl. soft-deleted
+            ->assertJsonPath('data.counts.active_accounts', 5)
+            ->assertJsonPath('data.counts.today', 1)          // only the 01:00 signup; admin & role-less excluded
+            ->assertJsonPath('data.counts.last_3_days', 3)
+            ->assertJsonPath('data.counts.this_week', 3)
+            ->assertJsonPath('data.counts.this_month', 4)
             ->assertJsonPath('data.ranges.this_week.from', '2026-11-28')
             ->assertJsonPath('data.ranges.last_3_days.from', '2026-11-28');
     }
@@ -114,15 +120,15 @@ class AdminAnalyticsApiTest extends TestCase
 
         $this->assertSame('2026-06', $data['from']);
         $this->assertSame(['2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11'], array_column($data['timeline'], 'month'));
-        $this->assertSame([0, 1, 0, 2, 0, 2], array_column($data['timeline'], 'registrations'));
-        $this->assertSame([1, 2, 2, 4, 4, 6], array_column($data['timeline'], 'cumulative_total'));
+        $this->assertSame([0, 1, 0, 2, 0, 1], array_column($data['timeline'], 'registrations')); // admin (no user role) not counted
+        $this->assertSame([1, 2, 2, 4, 4, 5], array_column($data['timeline'], 'cumulative_total'));
         $this->assertNull($data['timeline'][0]['growth_percent']);
         $this->assertNull($data['timeline'][1]['growth_percent']); // 0 → 1 has no percentage
         $this->assertEquals(-100.0, $data['timeline'][2]['growth_percent']);
         $this->assertTrue($data['timeline'][5]['is_current_month']);
-        $this->assertSame(5, $data['summary']['registrations_in_range']);
+        $this->assertSame(4, $data['summary']['registrations_in_range']);
         $this->assertSame(1, $data['summary']['total_before_range']);
-        $this->assertSame(6, $data['summary']['total_at_end']);
+        $this->assertSame(5, $data['summary']['total_at_end']);
     }
 
     public function test_order_daily_stats_bucket_by_dhaka_day_and_exclude_cancelled_revenue(): void

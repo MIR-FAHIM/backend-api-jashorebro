@@ -11,6 +11,7 @@ use App\Services\NotificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -80,21 +81,28 @@ class AuthController extends Controller
             throw $e;
         }
 
-        $user = User::create([
-            'name' => $validated['name'],
-            'username' => Str::lower($validated['username']),
-            'phone' => $validated['normalized_phone'],
-            'email' => $validated['email'] ?? null,
-            'password' => Hash::make($validated['password']),
-            'status' => 'active',
-            'last_login_at' => now(),
-        ]);
+        $user = DB::transaction(function () use ($validated) {
+            $user = User::create([
+                'name' => $validated['name'],
+                'username' => Str::lower($validated['username']),
+                'phone' => $validated['normalized_phone'],
+                'email' => $validated['email'] ?? null,
+                'password' => Hash::make($validated['password']),
+                'status' => 'active',
+                'last_login_at' => now(),
+            ]);
 
-        // Automatically initialize default public profile
-        $user->profile()->create([
-            'bio' => 'New curator on AddaBuy 🔥',
-            'locality' => 'Jashore',
-        ]);
+            // Every self-registered account is a customer ("user" role).
+            $user->assignUserRole();
+
+            // Automatically initialize default public profile
+            $user->profile()->create([
+                'bio' => 'New curator on AddaBuy 🔥',
+                'locality' => 'Jashore',
+            ]);
+
+            return $user;
+        });
 
         $token = $user->createToken('jb-mobile-web-token')->plainTextToken;
 

@@ -30,7 +30,7 @@ class AdminAnalyticsService
 
     /**
      * Registration counts for fixed dashboard periods.
-     * Soft-deleted accounts still count as registrations (they did sign up).
+     * Only accounts with the "user" role count; soft-deleted ones still count (they did sign up).
      */
     public function registrationSummary(): array
     {
@@ -60,7 +60,7 @@ class AdminAnalyticsService
             'generated_at' => $now->toIso8601String(),
             'counts' => [
                 'total' => $this->registrations()->count(),
-                'active_accounts' => User::query()->count(),
+                'active_accounts' => User::query()->withUserRole()->count(),
                 ...$counts,
             ],
             'comparison' => [
@@ -221,9 +221,13 @@ class AdminAnalyticsService
         ];
     }
 
+    /**
+     * Customer registrations: accounts holding the "user" role (admins/staff
+     * without it are excluded). Soft-deleted accounts still count — they signed up.
+     */
     private function registrations(): Builder
     {
-        return User::withTrashed();
+        return User::withTrashed()->withUserRole();
     }
 
     private function countBy(Builder $query, string $column): array

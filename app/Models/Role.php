@@ -10,11 +10,24 @@ class Role extends Model
 {
     use HasFactory;
 
+    /** Role every self-registered customer account gets. Matched by name, never by id. */
+    public const USER = 'user';
+
+    public const ADMIN_ROLES = ['admin', 'super_admin'];
+
     protected $fillable = [
         'name',
         'display_name',
         'description',
     ];
+
+    public static function userRole(): self
+    {
+        return static::firstOrCreate(
+            ['name' => self::USER],
+            ['display_name' => 'User', 'description' => 'Registered customer account']
+        );
+    }
 
     public function users(): BelongsToMany
     {

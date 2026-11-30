@@ -295,12 +295,25 @@ class User extends Authenticatable implements MustVerifyEmail, PasskeyUser
 
     public function isAdmin(): bool
     {
-        return $this->roles()->whereIn('name', ['admin', 'super_admin'])->exists();
+        return $this->roles()->whereIn('name', Role::ADMIN_ROLES)->exists();
     }
 
+    /** Any role other than the plain customer "user" role. */
     public function isStaff(): bool
     {
-        return $this->roles()->exists();
+        return $this->roles()->where('name', '!=', Role::USER)->exists();
+    }
+
+    /** Give a newly registered account the customer "user" role (idempotent). */
+    public function assignUserRole(): void
+    {
+        $this->roles()->syncWithoutDetaching([Role::userRole()->id]);
+    }
+
+    /** Accounts holding the customer "user" role — what registration reports count. */
+    public function scopeWithUserRole($query)
+    {
+        return $query->whereHas('roles', fn ($q) => $q->where('name', Role::USER));
     }
 
     public function orders(): HasMany

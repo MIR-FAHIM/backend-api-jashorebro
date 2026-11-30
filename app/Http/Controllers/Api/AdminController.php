@@ -20,7 +20,8 @@ class AdminController extends Controller
      */
     public function overview(Request $request): JsonResponse
     {
-        $totalUsers = User::count();
+        // Community members = customer accounts ("user" role), not admins/staff.
+        $totalUsers = User::withUserRole()->count();
         $totalSellers = Seller::count();
         $activeSellers = Seller::where('status', 'active')->count();
         $pendingSellers = Seller::where('status', 'pending')->count();
