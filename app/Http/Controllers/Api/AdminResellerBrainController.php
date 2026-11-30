@@ -70,6 +70,30 @@ class AdminResellerBrainController extends Controller
         }
     }
 
+    /**
+     * POST /admin/resellerbrain/categories/sync
+     * Copies the ResellerBrain category tree into AddaBuy, then puts imported products into
+     * their ResellerBrain category (only ones without a category, or all with overwrite=1).
+     */
+    public function syncCategories(Request $request): JsonResponse
+    {
+        $data = $request->validate(['overwrite' => 'nullable|boolean']);
+
+        try {
+            $counts = $this->service->syncCategories();
+            $this->service->syncAll(); // learns each imported product's ResellerBrain category
+            $matched = $this->service->matchProductCategories((bool) ($data['overwrite'] ?? false));
+        } catch (RuntimeException $e) {
+            return $this->unreachable($e);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => "Categories synced: {$counts['created']} new, {$counts['linked']} matched to existing, {$counts['updated']} updated. {$matched} product(s) moved to their ResellerBrain category.",
+            'data' => $counts + ['products_matched' => $matched],
+        ]);
+    }
+
     /** POST /admin/resellerbrain/import — one product, or several with the same pricing. */
     public function import(Request $request): JsonResponse
     {
@@ -96,6 +120,10 @@ class AdminResellerBrainController extends Controller
                 ], $request->user());
             } catch (ValidationException $e) {
                 $failed[] = ['rb_product_id' => (int) $rbId, 'message' => collect($e->errors())->flatten()->first()];
+            } catch (\Illuminate\Database\QueryException $e) {
+                // Never show SQL to the admin; the details go to the log.
+                report($e);
+                $failed[] = ['rb_product_id' => (int) $rbId, 'message' => 'Could not save this product on AddaBuy. Please try again.'];
             } catch (RuntimeException $e) {
                 $failed[] = ['rb_product_id' => (int) $rbId, 'message' => $e->getMessage()];
             }

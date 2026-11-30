@@ -30,9 +30,12 @@ Artisan::command('resellerbrain:sync', function () {
 
         return;
     }
+    // Categories first, so products can be put into their ResellerBrain category.
+    $categories = $rb->syncCategories();
     $counts = $rb->syncAll();
+    $matched = $rb->matchProductCategories();
     $retried = $rb->retryFailedForwards();
-    $this->info("Checked {$counts['checked']} ResellerBrain product(s): {$counts['hidden']} hidden, {$counts['shown']} shown again. Retried {$retried} order(s).");
+    $this->info("Categories: {$categories['created']} new, {$categories['updated']} updated. Checked {$counts['checked']} ResellerBrain product(s): {$counts['hidden']} hidden, {$counts['shown']} shown again, {$matched} given a category. Retried {$retried} order(s).");
 })->purpose('Refresh ResellerBrain stock and prices, and resend orders that failed');
 
 Schedule::command('resellerbrain:sync')->everyFifteenMinutes()->withoutOverlapping();

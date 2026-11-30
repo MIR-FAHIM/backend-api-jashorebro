@@ -535,6 +535,7 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     Route::prefix('resellerbrain')->group(function () {
         Route::get('/catalog', [AdminResellerBrainController::class, 'catalog'])->name('admin.resellerbrain.catalog');
         Route::get('/categories', [AdminResellerBrainController::class, 'categories'])->name('admin.resellerbrain.categories');
+        Route::post('/categories/sync', [AdminResellerBrainController::class, 'syncCategories'])->middleware('throttle:6,1')->name('admin.resellerbrain.categories.sync');
         Route::post('/import', [AdminResellerBrainController::class, 'import'])->middleware('throttle:30,1')->name('admin.resellerbrain.import');
         Route::patch('/products/{id}/pricing', [AdminResellerBrainController::class, 'updatePricing'])->whereNumber('id')->name('admin.resellerbrain.pricing');
         Route::post('/sync', [AdminResellerBrainController::class, 'sync'])->middleware('throttle:6,1')->name('admin.resellerbrain.sync');

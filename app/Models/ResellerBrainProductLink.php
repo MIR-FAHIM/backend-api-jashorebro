@@ -10,13 +10,14 @@ class ResellerBrainProductLink extends Model
     protected $table = 'resellerbrain_product_links';
 
     protected $fillable = [
-        'product_id', 'rb_product_id', 'wholesale_price', 'max_price', 'suggested_price',
+        'product_id', 'rb_product_id', 'rb_category_id', 'wholesale_price', 'max_price', 'suggested_price',
         'price_mode', 'price_value', 'rb_stock', 'sync_status', 'hidden_by_sync', 'variant_map', 'synced_at',
     ];
 
     protected function casts(): array
     {
         return [
+            'rb_category_id' => 'integer',
             'wholesale_price' => 'float',
             'max_price' => 'float',
             'suggested_price' => 'float',

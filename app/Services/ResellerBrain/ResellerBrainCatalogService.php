@@ -2,6 +2,7 @@
 
 namespace App\Services\ResellerBrain;
 
+use App\Models\Category;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductImage;
@@ -74,15 +75,20 @@ class ResellerBrainCatalogService
         $products = collect($page['products'] ?? []);
         $links = ResellerBrainProductLink::whereIn('rb_product_id', $products->pluck('id'))
             ->get()->keyBy('rb_product_id');
+        // The AddaBuy category each product will go into (null until categories are synced).
+        $categories = Category::whereIn('rb_category_id', $products->pluck('category.id')->filter())
+            ->get(['id', 'name', 'rb_category_id'])->keyBy('rb_category_id');
 
-        $page['products'] = $products->map(function (array $p) use ($links) {
+        $page['products'] = $products->map(function (array $p) use ($links, $categories) {
             $link = $links->get($p['id']);
             $wholesale = (float) ($p['admin_price'] ?? 0);
+            $category = $categories->get($p['category']['id'] ?? null);
 
             return $p + [
                 'min_addabuy_price' => self::minPrice($wholesale),
                 'default_addabuy_price' => self::priceFor($wholesale, 'markup_percent', $this->defaultMarkup()),
                 'addabuy_product_id' => $link?->product_id,
+                'addabuy_category' => $category ? ['id' => $category->id, 'name' => $category->name] : null,
             ];
         })->values()->all();
 
@@ -120,12 +126,19 @@ class ResellerBrainCatalogService
         $price = self::priceFor($wholesale, $mode, $value);
         $this->assertPriceCovers($price, $wholesale);
 
-        $status = $options['status'] ?? 'draft';
-        if ($status === 'published' && empty($options['category_id'])) {
-            throw ValidationException::withMessages(['category_id' => ['Choose an AddaBuy category before publishing.']]);
-        }
+        // No category chosen: use the product's ResellerBrain category (synced into AddaBuy).
+        $rbCategoryId = isset($rb['category']['id']) ? (int) $rb['category']['id'] : null;
+        $categoryId = ! empty($options['category_id']) ? (int) $options['category_id'] : $this->categoryForRb($rbCategoryId);
 
-        return DB::transaction(function () use ($rb, $wholesale, $mode, $value, $price, $status, $options, $admin) {
+        $status = $options['status'] ?? 'draft';
+        if ($status === 'published' && ! $categoryId) {
+            throw ValidationException::withMessages(['category_id' => ['This product has no ResellerBrain category. Choose an AddaBuy category before publishing.']]);
+        }
+        // AddaBuy products must have a category: a draft without one waits in "Others"
+        // until the category sync can place it.
+        $options['category_id'] = $categoryId ?: $this->fallbackCategoryId();
+
+        return DB::transaction(function () use ($rb, $rbCategoryId, $wholesale, $mode, $value, $price, $status, $options, $admin) {
             $title = trim((string) ($options['title'] ?? '')) ?: (string) $rb['name'];
 
             $product = Product::create([
@@ -182,6 +195,7 @@ class ResellerBrainCatalogService
             ResellerBrainProductLink::create([
                 'product_id' => $product->id,
                 'rb_product_id' => (int) $rb['id'],
+                'rb_category_id' => $rbCategoryId,
                 'wholesale_price' => $wholesale,
                 'max_price' => $rb['max_resell_price'] ?? null,
                 'suggested_price' => $rb['suggested_price'] ?? null,
@@ -256,6 +270,154 @@ class ResellerBrainCatalogService
         return $slug;
     }
 
+    // ---------------------------------------------------------------- categories
+
+    /**
+     * Mirrors the ResellerBrain category tree into AddaBuy categories.
+     * - Already linked: name, picture, order and parent follow ResellerBrain.
+     * - Not linked yet: an unlinked AddaBuy category with the same slug or name is reused,
+     *   otherwise a new one is created.
+     * Categories are never deleted, and "active" stays the admin's choice.
+     *
+     * @return array{created:int, linked:int, updated:int, total:int}
+     */
+    public function syncCategories(): array
+    {
+        $rows = collect($this->client->categories())
+            ->filter(fn ($r) => ! empty($r['id']) && filled($r['name'] ?? null))
+            ->keyBy(fn ($r) => (int) $r['id']);
+        $counts = ['created' => 0, 'linked' => 0, 'updated' => 0, 'total' => $rows->count()];
+
+        DB::transaction(function () use ($rows, &$counts) {
+            $linked = Category::whereIn('rb_category_id', $rows->keys())->get()->keyBy('rb_category_id');
+
+            foreach ($rows as $rbId => $r) {
+                $name = Str::limit(trim((string) $r['name']), 250, '');
+                $image = $r['icon'] ?? $r['banner'] ?? null;
+                $order = (int) ($r['order_level'] ?? 0);
+                $category = $linked->get($rbId);
+
+                if (! $category) {
+                    $slug = Str::slug((string) ($r['slug'] ?? '')) ?: Str::slug($name);
+                    $category = Category::whereNull('rb_category_id')
+                        ->where(fn ($q) => $q->where('slug', $slug)->orWhere('name', $name))
+                        ->orderBy('id')
+                        ->first();
+
+                    if ($category) {
+                        $category->rb_category_id = $rbId;
+                        $counts['linked']++;
+                    } else {
+                        $category = new Category([
+                            'rb_category_id' => $rbId,
+                            'name' => $name,
+                            'slug' => $this->uniqueCategorySlug($slug ?: 'category'),
+                            'is_active' => true,
+                        ]);
+                        $counts['created']++;
+                    }
+                }
+
+                $category->fill(['name' => $name, 'order_index' => $order]);
+                if ($image) {
+                    $category->image_url = $image;
+                }
+                if ($category->exists && $category->isDirty() && ! $category->isDirty('rb_category_id')) {
+                    $counts['updated']++;
+                }
+                $category->save();
+                $linked->put($rbId, $category);
+            }
+
+            // Second pass, once every category exists: the same parents as ResellerBrain.
+            foreach ($rows as $rbId => $r) {
+                $category = $linked->get($rbId);
+                $parentRbId = (int) ($r['parent_id'] ?? 0);
+                $parentId = $parentRbId && $parentRbId !== $rbId ? $linked->get($parentRbId)?->id : null;
+                if ((int) $category->parent_id !== (int) $parentId) {
+                    $category->update(['parent_id' => $parentId]);
+                }
+            }
+        });
+
+        return $counts;
+    }
+
+    /** AddaBuy category for a ResellerBrain category; syncs the tree once if it isn't there yet. */
+    public function categoryForRb(?int $rbCategoryId, bool $syncIfMissing = true): ?int
+    {
+        if (! $rbCategoryId) {
+            return null;
+        }
+        $id = Category::where('rb_category_id', $rbCategoryId)->value('id');
+        if (! $id && $syncIfMissing) {
+            try {
+                $this->syncCategories();
+            } catch (Throwable $e) {
+                report($e);
+
+                return null;
+            }
+            $id = Category::where('rb_category_id', $rbCategoryId)->value('id');
+        }
+
+        return $id ? (int) $id : null;
+    }
+
+    /**
+     * Puts imported products into their ResellerBrain category.
+     * Only products without a category, unless $overwrite (then every imported product).
+     */
+    public function matchProductCategories(bool $overwrite = false): int
+    {
+        $map = Category::whereNotNull('rb_category_id')->pluck('id', 'rb_category_id');
+        $fallback = $this->fallbackCategoryId(create: false);
+        $count = 0;
+
+        ResellerBrainProductLink::with('product')->whereNotNull('rb_category_id')
+            ->chunkById(200, function (Collection $links) use ($map, $overwrite, $fallback, &$count) {
+                foreach ($links as $link) {
+                    $categoryId = $map->get($link->rb_category_id);
+                    $product = $link->product;
+                    if (! $categoryId || ! $product || (int) $product->category_id === (int) $categoryId) {
+                        continue;
+                    }
+                    if ($overwrite || $this->hasNoRealCategory($product, $fallback)) {
+                        $product->update(['category_id' => $categoryId]);
+                        $count++;
+                    }
+                }
+            });
+
+        return $count;
+    }
+
+    /** "Others": where a product without any known category waits. */
+    public function fallbackCategoryId(bool $create = true): ?int
+    {
+        $id = Category::where('slug', 'others')->value('id');
+        if (! $id && $create) {
+            $id = Category::create(['name' => 'Others', 'slug' => 'others', 'is_active' => true, 'order_index' => 9999])->id;
+        }
+
+        return $id ? (int) $id : null;
+    }
+
+    private function hasNoRealCategory(Product $product, ?int $fallbackId): bool
+    {
+        return ! $product->category_id || ($fallbackId && (int) $product->category_id === $fallbackId);
+    }
+
+    private function uniqueCategorySlug(string $base): string
+    {
+        $slug = $base;
+        for ($i = 1; Category::where('slug', $slug)->exists(); $i++) {
+            $slug = "{$base}-{$i}";
+        }
+
+        return $slug;
+    }
+
     // ---------------------------------------------------------------- sync
 
     /** Refresh every imported product (100 per ResellerBrain call). Returns counts. */
@@ -305,6 +467,7 @@ class ResellerBrainCatalogService
 
                 $wholesale = (float) $rb['admin_price'];
                 $link->fill([
+                    'rb_category_id' => isset($rb['category']['id']) ? (int) $rb['category']['id'] : $link->rb_category_id,
                     'wholesale_price' => $wholesale,
                     'max_price' => $rb['max_resell_price'] ?? null,
                     'suggested_price' => $rb['suggested_price'] ?? null,
@@ -313,6 +476,14 @@ class ResellerBrainCatalogService
                 ])->save();
 
                 $updates = ['stock_quantity' => (int) $rb['current_stock']];
+                // A product without a category (or waiting in "Others") gets its ResellerBrain one;
+                // never overrides the admin's choice.
+                if ($link->rb_category_id && $this->hasNoRealCategory($product, $this->fallbackCategoryId(create: false))) {
+                    $categoryId = $this->categoryForRb($link->rb_category_id, syncIfMissing: false);
+                    if ($categoryId) {
+                        $updates['category_id'] = $categoryId;
+                    }
+                }
                 if ($link->price_mode !== 'fixed') {
                     $updates['base_price'] = self::priceFor($wholesale, $link->price_mode, $link->price_value);
                 }

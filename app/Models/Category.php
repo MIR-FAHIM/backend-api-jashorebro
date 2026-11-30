@@ -25,6 +25,7 @@ class Category extends Model
 
     protected $fillable = [
         'parent_id',
+        'rb_category_id', // set when this category mirrors a ResellerBrain category
         'name',
         'slug',
         'icon',

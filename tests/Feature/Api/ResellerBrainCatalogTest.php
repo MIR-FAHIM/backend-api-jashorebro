@@ -315,3 +315,98 @@ function rbFake(array $stubs): void
     Http::swap(new \Illuminate\Http\Client\Factory);
     Http::fake($stubs);
 }
+
+function rbCategories(): array
+{
+    return [
+        ['id' => 3, 'parent_id' => 0, 'level' => 0, 'order_level' => 1, 'name' => 'Home & Kitchen', 'slug' => 'home-kitchen', 'icon' => 'https://cdn.rb.test/home.png', 'banner' => null],
+        ['id' => 31, 'parent_id' => 3, 'level' => 1, 'order_level' => 2, 'name' => 'Cookware', 'slug' => 'cookware', 'icon' => null, 'banner' => null],
+        ['id' => 311, 'parent_id' => 31, 'level' => 2, 'order_level' => 3, 'name' => 'Rice Cookers', 'slug' => 'rice-cookers', 'icon' => null, 'banner' => null],
+        ['id' => 4, 'parent_id' => 0, 'level' => 0, 'order_level' => 4, 'name' => 'Fashion', 'slug' => 'fashion', 'icon' => null, 'banner' => null],
+    ];
+}
+
+test('ResellerBrain category tree is copied into AddaBuy without duplicates', function () {
+    // An AddaBuy category with the same name already exists: it is reused, not duplicated.
+    $existing = Category::create(['name' => 'Fashion', 'slug' => 'fashion-addabuy', 'is_active' => false]);
+    rbFake(['rb.test/api/partner/v1/categories' => rbOk(rbCategories())]);
+
+    $service = app(ResellerBrainCatalogService::class);
+    $first = $service->syncCategories();
+    expect($first['created'])->toBe(3)->and($first['linked'])->toBe(1);
+
+    $home = Category::where('rb_category_id', 3)->firstOrFail();
+    $cookware = Category::where('rb_category_id', 31)->firstOrFail();
+    $rice = Category::where('rb_category_id', 311)->firstOrFail();
+    expect($home->parent_id)->toBeNull()
+        ->and($cookware->parent_id)->toBe($home->id)
+        ->and($rice->parent_id)->toBe($cookware->id)
+        ->and($home->image_url)->toBe('https://cdn.rb.test/home.png')
+        ->and(Category::where('rb_category_id', 4)->value('id'))->toBe($existing->id)
+        ->and($existing->fresh()->is_active)->toBeFalse(); // admin's on/off is kept
+
+    // Renamed on ResellerBrain: renamed here; running again creates nothing new.
+    $rows = rbCategories();
+    $rows[1]['name'] = 'Cookware & Pots';
+    rbFake(['rb.test/api/partner/v1/categories' => rbOk($rows)]);
+    $second = $service->syncCategories();
+    expect($second['created'])->toBe(0)
+        ->and($cookware->fresh()->name)->toBe('Cookware & Pots')
+        ->and(Category::whereNotNull('rb_category_id')->count())->toBe(4);
+});
+
+test('adding a product without a category puts it in its ResellerBrain category', function () {
+    rbFake([
+        'rb.test/api/partner/v1/products/77' => rbOk(rbProduct(['category' => ['id' => 311, 'name' => 'Rice Cookers']])),
+        'rb.test/api/partner/v1/categories' => rbOk(rbCategories()),
+    ]);
+
+    // No category_id and "publish now": the ResellerBrain category is used (synced on the fly).
+    $id = importCooker($this, ['category_id' => null])->assertStatus(201)->json('data.imported.0.id');
+
+    $product = Product::with('resellerBrainLink')->findOrFail($id);
+    expect($product->category_id)->toBe(Category::where('rb_category_id', 311)->value('id'))
+        ->and($product->resellerBrainLink->rb_category_id)->toBe(311);
+});
+
+test('category sync puts already-added products into their ResellerBrain category', function () {
+    // Product added earlier with no category.
+    rbFake([
+        'rb.test/api/partner/v1/products/77' => rbOk(rbProduct(['category' => null])),
+    ]);
+    // Publishing with no category at all is refused with a clear message, not a database error.
+    $refused = importCooker($this, ['category_id' => null, 'status' => 'published'])->assertStatus(422);
+    expect($refused->json('message'))->toContain('category')->not->toContain('SQLSTATE');
+
+    // AddaBuy needs a category on every product: with none known, the draft waits in "Others".
+    $id = importCooker($this, ['category_id' => null, 'status' => 'draft'])->assertStatus(201)->json('data.imported.0.id');
+    expect(Product::findOrFail($id)->category->slug)->toBe('others');
+
+    // ResellerBrain now reports its category.
+    rbFake([
+        'rb.test/api/partner/v1/categories' => rbOk(rbCategories()),
+        'rb.test/api/partner/v1/products*' => rbOk(['products' => [rbProduct(['category' => ['id' => 31, 'name' => 'Cookware']])], 'unavailable_ids' => []]),
+    ]);
+    $res = $this->actingAs($this->admin, 'sanctum')->postJson('/api/admin/resellerbrain/categories/sync')->assertOk();
+
+    expect(Product::findOrFail($id)->category_id)->toBe(Category::where('rb_category_id', 31)->value('id'))
+        ->and($res->json('data.created'))->toBe(4);
+
+    // The admin's own category choice is kept unless they ask to overwrite.
+    $mine = Category::create(['name' => 'Deals', 'slug' => 'deals', 'is_active' => true]);
+    Product::findOrFail($id)->update(['category_id' => $mine->id]);
+    $this->actingAs($this->admin, 'sanctum')->postJson('/api/admin/resellerbrain/categories/sync')->assertOk();
+    expect(Product::findOrFail($id)->category_id)->toBe($mine->id);
+    $this->actingAs($this->admin, 'sanctum')->postJson('/api/admin/resellerbrain/categories/sync', ['overwrite' => true])->assertOk();
+    expect(Product::findOrFail($id)->category_id)->toBe(Category::where('rb_category_id', 31)->value('id'));
+});
+
+test('catalog shows which AddaBuy category a product will go into', function () {
+    rbFake(['rb.test/api/partner/v1/categories' => rbOk(rbCategories())]);
+    app(ResellerBrainCatalogService::class)->syncCategories();
+
+    rbFake(['rb.test/*' => rbOk(['current_page' => 1, 'last_page' => 1, 'per_page' => 24, 'total' => 1,
+        'products' => [rbProduct(['category' => ['id' => 311, 'name' => 'Rice Cookers']])]])]);
+    $res = $this->actingAs($this->admin, 'sanctum')->getJson('/api/admin/resellerbrain/catalog')->assertOk();
+    expect($res->json('data.0.addabuy_category.name'))->toBe('Rice Cookers');
+});
