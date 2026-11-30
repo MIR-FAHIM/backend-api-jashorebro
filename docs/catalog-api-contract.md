@@ -110,7 +110,7 @@ Validation failure envelope (HTTP 422):
       "is_group_buy_enabled": true,
       "is_featured": true,
       "category": { "id": 1, "name": "Date Palm Jaggery" },
-      "seller": { "id": 1, "store_name": "JashoreBro Direct" },
+      "seller": { "id": 1, "store_name": "AddaBuy Direct" },
       "primary_image": { "id": 10, "image_url": "https://...", "alt_text": "..." },
       "variants_count": 3,
       "created_at": "2026-10-08T10:00:00Z"
@@ -564,7 +564,7 @@ Retrieve complete detail of a specific business audit log including loaded relat
 
 | Domain | Event | Target Audience | Title / Message | Destination |
 | :--- | :--- | :--- | :--- | :--- |
-| **Auth** | `auth.customer_welcome` | Customer | Welcome to JashoreBro! 🎉 | `/profile` |
+| **Auth** | `auth.customer_welcome` | Customer | Welcome to AddaBuy! 🎉 | `/profile` |
 | **Auth** | `auth.new_customer_registered` | Admin | New Customer Registered | `/admin/users` |
 | **Orders** | `order.created` | Customer | Order Placed: #{order_number} | `/orders/{id}` |
 | **Orders** | `order.created_admin` | Admin | New Order: #{order_number} | `/admin/orders` |
@@ -769,7 +769,7 @@ In `GET /api/admin/orders`:
 
 - **Cumulative Account Capabilities:** A single user account can simultaneously act as a **Customer** (purchases items), a **Recommender** (curates picks & shares referral links for fixed commissions), a **Community Seller** (operates a personal branded storefront at `/shop/:slug`), and a **Drop Organizer** (initiates volume buying campaigns).
 - **Master Catalog & Central Inventory:** Community storefronts reference master catalog products/variants directly (`shop_listings`). Inventory is tracked once at the platform/warehouse level; sellers never duplicate products or hold stock.
-- **Fulfillment & Trust Guarantee:** JashoreBro handles warehousing, packaging, shipping, delivery, and cash/bKash collections directly. Community sellers bear zero shipping liability.
+- **Fulfillment & Trust Guarantee:** AddaBuy handles warehousing, packaging, shipping, delivery, and cash/bKash collections directly. Community sellers bear zero shipping liability.
 - **Commercial Formulas & Bounds:**
   - Master catalog products define:
     - $S$: `supplier_allocation_price` (wholesale base allocated to artisan producer/supplier)

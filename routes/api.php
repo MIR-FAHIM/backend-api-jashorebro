@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\AdminAnalyticsController;
 use App\Http\Controllers\Api\AdminAttributeController;
 use App\Http\Controllers\Api\AdminCategoryController;
 use App\Http\Controllers\Api\AdminCommentModerationController;
@@ -496,6 +497,13 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     // Executive Overview & Governance
     Route::prefix('overview')->group(function () {
         Route::get('/get-overview', [AdminController::class, 'overview'])->name('admin.overview');
+    });
+
+    // Dashboard analytics (registrations & orders)
+    Route::prefix('analytics')->group(function () {
+        Route::get('/get-registration-stats', [AdminAnalyticsController::class, 'registrationStats'])->name('admin.analytics.registrations');
+        Route::get('/get-registration-growth', [AdminAnalyticsController::class, 'registrationGrowth'])->name('admin.analytics.registration-growth');
+        Route::get('/get-order-daily-stats', [AdminAnalyticsController::class, 'orderDailyStats'])->name('admin.analytics.order-daily');
     });
 
     Route::prefix('users')->group(function () {

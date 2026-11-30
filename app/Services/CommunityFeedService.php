@@ -1199,7 +1199,7 @@ class CommunityFeedService
                 'is_following' => false,
                 'is_verified' => false,
             ],
-            'caption' => $product->description ? Str::limit($product->description, 140) : $product->title,
+            'caption' => Str::limit($this->plainTextExcerpt($product->description), 140) ?: $product->title,
             'product' => [
                 'id' => $product->id,
                 'title' => $product->title,
@@ -1282,5 +1282,21 @@ class CommunityFeedService
         }
 
         return count($records);
+    }
+
+    /**
+     * Product descriptions may hold HTML (imports, rich-text editors).
+     * Feed captions are short plain-text previews, so strip markup first.
+     */
+    protected function plainTextExcerpt(?string $html): string
+    {
+        if ($html === null || trim($html) === '') {
+            return '';
+        }
+
+        $text = preg_replace('/<\s*(br|\/p|\/div|\/li|\/h[1-6])\b[^>]*>/i', ' ', $html) ?? $html;
+        $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        return trim(preg_replace('/\s+/u', ' ', str_replace("\u{00A0}", ' ', $text)) ?? $text);
     }
 }
