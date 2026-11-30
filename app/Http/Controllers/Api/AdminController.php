@@ -4,6 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Category;
+use App\Models\GroupBuyCampaign;
+use App\Models\Order;
+use App\Models\PayoutRequest;
 use App\Models\Product;
 use App\Models\Seller;
 use App\Models\User;
@@ -26,8 +29,14 @@ class AdminController extends Controller
         $dropReadyProducts = Product::where('is_drop_ready', true)->count();
         $totalCategories = Category::count();
 
-        // Sample drops KPI calculation
-        $activeDropsCount = $dropReadyProducts > 0 ? $dropReadyProducts : 14;
+        $activeDropsCount = GroupBuyCampaign::where('status', 'active')->count();
+        // Value of orders that still stand (not cancelled, not refunded).
+        $grossOrderValue = (float) Order::where('status', '!=', 'cancelled')
+            ->where('payment_status', '!=', 'refunded')
+            ->sum('total_amount');
+        $pendingPayouts = PayoutRequest::where('status', 'pending');
+        $pendingPayoutCount = (clone $pendingPayouts)->count();
+        $pendingPayoutAmount = (float) $pendingPayouts->sum('amount');
 
         $recentUsers = User::latest()
             ->take(5)
@@ -55,8 +64,10 @@ class AdminController extends Controller
                     'drop_ready_products' => $dropReadyProducts,
                     'active_drops' => $activeDropsCount,
                     'total_categories' => $totalCategories,
-                    'estimated_gmv' => 284500,
-                    'pending_rewards' => 14200,
+                    // Old key names kept for compatibility; the values are now real totals.
+                    'estimated_gmv' => round($grossOrderValue, 2),
+                    'pending_rewards' => round($pendingPayoutAmount, 2),
+                    'pending_payout_requests' => $pendingPayoutCount,
                 ],
                 'recent' => [
                     'users' => $recentUsers,
