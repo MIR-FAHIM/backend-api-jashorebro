@@ -35,4 +35,14 @@ return [
         ],
     ],
 
+    // ResellerBrain partner API: AddaBuy sells ResellerBrain products at its own price.
+    'resellerbrain' => [
+        'api_url' => env('RESELLERBRAIN_API_URL', 'https://apidropship.resellerbrain.com/public/api'),
+        'api_key' => env('RESELLERBRAIN_API_KEY'),
+        'api_secret' => env('RESELLERBRAIN_API_SECRET'),
+        'webhook_secret' => env('RESELLERBRAIN_WEBHOOK_SECRET'),
+        'default_markup_percent' => (float) env('RESELLERBRAIN_DEFAULT_MARKUP', 30),
+        'delivery_charge' => 130,
+    ],
+
 ];

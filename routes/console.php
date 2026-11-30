@@ -22,3 +22,17 @@ Artisan::command('drops:process-due', function () {
 })->purpose('Activate scheduled Price Drops and conclude expired conditional orders safely');
 
 Schedule::command('drops:process-due')->everyMinute()->withoutOverlapping();
+
+Artisan::command('resellerbrain:sync', function () {
+    $rb = app(\App\Services\ResellerBrain\ResellerBrainCatalogService::class);
+    if (! app(\App\Services\ResellerBrain\ResellerBrainClient::class)->isConfigured()) {
+        $this->warn('ResellerBrain keys are not set in .env; nothing to sync.');
+
+        return;
+    }
+    $counts = $rb->syncAll();
+    $retried = $rb->retryFailedForwards();
+    $this->info("Checked {$counts['checked']} ResellerBrain product(s): {$counts['hidden']} hidden, {$counts['shown']} shown again. Retried {$retried} order(s).");
+})->purpose('Refresh ResellerBrain stock and prices, and resend orders that failed');
+
+Schedule::command('resellerbrain:sync')->everyFifteenMinutes()->withoutOverlapping();

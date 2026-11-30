@@ -10,6 +10,8 @@ use App\Http\Controllers\Api\AdminLogController;
 use App\Http\Controllers\Api\AdminOrderController;
 use App\Http\Controllers\Api\AdminPosController;
 use App\Http\Controllers\Api\AdminProductController;
+use App\Http\Controllers\Api\AdminResellerBrainController;
+use App\Http\Controllers\Api\ResellerBrainWebhookController;
 use App\Http\Controllers\Api\AddressController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CategoryController;
@@ -529,6 +531,17 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
         Route::delete('/delete-image/{id}/{imageId}', [AdminProductController::class, 'deleteImage'])->name('admin.products.delete-image');
     });
 
+    // ResellerBrain catalog: browse, add at AddaBuy price, sync, send orders
+    Route::prefix('resellerbrain')->group(function () {
+        Route::get('/catalog', [AdminResellerBrainController::class, 'catalog'])->name('admin.resellerbrain.catalog');
+        Route::get('/categories', [AdminResellerBrainController::class, 'categories'])->name('admin.resellerbrain.categories');
+        Route::post('/import', [AdminResellerBrainController::class, 'import'])->middleware('throttle:30,1')->name('admin.resellerbrain.import');
+        Route::patch('/products/{id}/pricing', [AdminResellerBrainController::class, 'updatePricing'])->whereNumber('id')->name('admin.resellerbrain.pricing');
+        Route::post('/sync', [AdminResellerBrainController::class, 'sync'])->middleware('throttle:6,1')->name('admin.resellerbrain.sync');
+        Route::get('/orders/{orderId}', [AdminResellerBrainController::class, 'orderLink'])->whereNumber('orderId')->name('admin.resellerbrain.order');
+        Route::post('/orders/{orderId}/send', [AdminResellerBrainController::class, 'sendOrder'])->whereNumber('orderId')->middleware('throttle:20,1')->name('admin.resellerbrain.send-order');
+    });
+
     // Admin Attributes Management
     Route::prefix('attributes')->group(function () {
         Route::get('/get-attributes', [AdminAttributeController::class, 'index'])->name('admin.attributes.list');
@@ -662,3 +675,8 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     Route::patch('/comments/{id}/status', [AdminCommentModerationController::class, 'updateStatus']);
     Route::delete('/comments/{id}', [AdminCommentModerationController::class, 'destroy']);
 });
+
+// ResellerBrain webhooks (signed with RESELLERBRAIN_WEBHOOK_SECRET)
+Route::post('/webhooks/resellerbrain', ResellerBrainWebhookController::class)
+    ->middleware('throttle:120,1')
+    ->name('webhooks.resellerbrain');

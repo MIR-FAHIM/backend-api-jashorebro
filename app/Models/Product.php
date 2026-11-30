@@ -209,6 +209,12 @@ class Product extends Model
         return $this->hasMany(ProductImage::class)->orderBy('sort_order');
     }
 
+    /** Set when the product came from the ResellerBrain catalog. Admin only: holds wholesale prices. */
+    public function resellerBrainLink(): HasOne
+    {
+        return $this->hasOne(ResellerBrainProductLink::class);
+    }
+
     public function primaryImage(): HasOne
     {
         return $this->hasOne(ProductImage::class)->ofMany([

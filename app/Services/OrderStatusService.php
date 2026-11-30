@@ -182,6 +182,15 @@ class OrderStatusService
             $order->status = $toStatus;
             $order->save();
 
+            // ResellerBrain items: book them there once the order is confirmed ("processing").
+            // Runs after the commit and after the response; failures are retried by resellerbrain:sync.
+            if ($toStatus === 'processing' || $toStatus === 'cancelled') {
+                $orderId = $order->id;
+                DB::afterCommit(static function () use ($orderId, $toStatus) {
+                    app()->terminating(static fn () => self::notifyResellerBrain($orderId, $toStatus));
+                });
+            }
+
             // Record audit business log within the same transaction
             $isCancelled = ($toStatus === 'cancelled');
             app(LogService::class)->record(
@@ -243,6 +252,22 @@ class OrderStatusService
 
             return $history;
         }, 3);
+    }
+
+    /** Sends ResellerBrain items of a confirmed order, or warns admins when a sent order is cancelled. */
+    public static function notifyResellerBrain(int $orderId, string $toStatus): void
+    {
+        try {
+            $order = Order::find($orderId);
+            if (! $order) {
+                return;
+            }
+            $rb = app(\App\Services\ResellerBrain\ResellerBrainCatalogService::class);
+            $toStatus === 'processing' ? $rb->forwardOrder($order) : $rb->orderCancelledOnAddaBuy($order);
+        } catch (\Throwable $e) {
+            // The 15-minute resellerbrain:sync retries queued and failed orders.
+            report($e);
+        }
     }
 
     /** Fulfillment and payment changes either commit together, or both roll back. */

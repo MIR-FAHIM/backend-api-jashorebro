@@ -30,8 +30,16 @@ class AdminProductController extends Controller
                 'category:id,name,slug',
                 'seller:id,store_name,slug',
                 'primaryImage',
+                'resellerBrainLink',
             ])
             ->withCount('variants');
+
+        // Source filter: products added from the ResellerBrain catalog, or AddaBuy's own
+        if ($request->input('source') === 'resellerbrain') {
+            $query->whereHas('resellerBrainLink');
+        } elseif ($request->input('source') === 'local') {
+            $query->whereDoesntHave('resellerBrainLink');
+        }
 
         // Search query
         if ($search = $request->string('q')->trim()->value()) {
@@ -89,6 +97,7 @@ class AdminProductController extends Controller
             'specifications.attributeItem',
             'variants.attributeItems',
             'activeCampaign',
+            'resellerBrainLink',
         ])->findOrFail($id);
 
         return response()->json([
